@@ -356,3 +356,9 @@
 .landing-deeplink{display:flex;align-items:flex-start;gap:9px;margin:0 0 16px;padding:11px 13px;border-radius:12px;border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.9);color:#33405a;font-size:12px;line-height:1.55;max-width:520px}
 .landing-deeplink svg{flex:0 0 auto;margin-top:1px;color:#5a4bd6}
 .landing-deeplink b{color:#1d2635}
+/* White labels on the lighter dark-mode purple were only 3.3:1; deepen it. */
+.theme-dark .primary-btn{background:var(--purple-dark);color:#fff}
+.theme-dark .primary-btn:hover{background:#5f4fe0}
+/* Landing nav sign-in button needs the deeper purple for white label contrast. */
+.landing-signin{background:#5f4fe0}
+.landing-signin:hover{background:#5142cc}

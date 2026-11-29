@@ -602,20 +602,6 @@ export default function Home() {
   const upcoming = pending.filter((a) => a.due_date >= new Date().toISOString().slice(0, 10));
   const overdue = pending.filter((a) => a.due_date < new Date().toISOString().slice(0, 10));
 
-  // Breadcrumb shows exactly which folder the current URL points at.
-  const breadcrumb = useMemo(() => {
-    const parts: string[] = [section];
-    if (section === "Study materials" && activeSubjectFolder) {
-      parts.push(activeSubjectFolder);
-      if (activeCourseSubFolder) parts.push(activeCourseSubFolder);
-    }
-    if (section === "PYQs" && activePyqCourse) {
-      parts.push(activePyqCourse.name);
-      if (activePyqExamType) parts.push(activePyqExamType);
-    }
-    return parts;
-  }, [section, activeSubjectFolder, activeCourseSubFolder, activePyqCourse, activePyqExamType]);
-
   // Announcements newer than the last time this user opened the Announcements section.
   // A null lastSeen (never opened) counts every announcement as unread.
   const unreadAnnouncementCount = useMemo(() => {
@@ -3862,9 +3848,6 @@ export default function Home() {
             <button className="icon-btn menu-btn" onClick={() => setMobileNav(true)} aria-label="Open navigation" title="Open navigation">
               <Menu size={20} />
             </button>
-            <div className="crumb" title={`Department / ${breadcrumb.join(" / ")}`}>
-              Department <span aria-hidden="true">/</span> <b>{breadcrumb.join(" / ")}</b>
-            </div>
           </div>
 
           <div className="top-actions">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import ElectricalBackground from "./ElectricalBackground";
 import {
   ArrowLeft,
@@ -37,8 +37,7 @@ import { configured, supabase } from "@/lib/supabase";
 
 type Role = "student" | "monitor" | "admin";
 type MemberStatus = "active" | "disabled";
-type ResourceCategory = "Class Link" | "Handwritten Notes" | "Digital Notes" | "E-Book";
-type Profile = {
+type ResourceCategory = "Class Link" | "Handwritten Notes" | "Digital Notes" | "E-Book";type Profile = {
   id: string;
   email: string;
   full_name: string | null;
@@ -157,6 +156,112 @@ function isMissingColumnError(err: { message?: string; code?: string } | null | 
     (msg.includes("column") && (msg.includes("does not exist") || msg.includes("could not find")));
 }
 
+// Every workspace destination has a real URL, including the folder a member is
+// looking at, so any view can be bookmarked, shared or opened in a new tab.
+// The catch-all route in app/[...slug]/page.tsx serves these paths.
+export const SECTION_ROUTES: Record<string, string> = {
+  "Overview": "/",
+  "Study materials": "/materials",
+  "PYQs": "/pyqs",
+  "Announcements": "/announcements",
+  "Assignments": "/assignments",
+  "Help & guide": "/guide",
+};
+
+export type CourseSubFolder = "Notes" | "Youtube Lectures Link" | "E-Books" | "Syllabus";
+
+export const SUBFOLDER_PATHS: Record<CourseSubFolder, string> = {
+  "Notes": "notes",
+  "Youtube Lectures Link": "lectures",
+  "E-Books": "e-books",
+  "Syllabus": "syllabus",
+};
+
+const SUBFOLDER_FROM_SLUG: Record<string, CourseSubFolder> = {
+  notes: "Notes",
+  lectures: "Youtube Lectures Link",
+  "e-books": "E-Books",
+  syllabus: "Syllabus",
+};
+
+const EXAM_PATHS: Record<"Mid-Sem" | "End-Sem", string> = { "Mid-Sem": "mid-sem", "End-Sem": "end-sem" };
+const EXAM_FROM_SLUG: Record<string, "Mid-Sem" | "End-Sem"> = { "mid-sem": "Mid-Sem", "end-sem": "End-Sem" };
+
+/** Turns a folder name into a stable, readable URL segment. */
+export function slugify(value: string): string {
+  return (value || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "folder";
+}
+
+export type WorkspaceRoute = {
+  section: string;
+  semester?: number;
+  subjectSlug?: string;
+  subFolder?: CourseSubFolder;
+  pyqCourseSlug?: string;
+  pyqExam?: "Mid-Sem" | "End-Sem";
+};
+
+/** Turns a URL segment back into readable text ("mid-sem" -> "Mid Sem"). */
+function humanizeSlug(slug: string): string {
+  return (slug || "")
+    .split("-")
+    .filter(Boolean)
+    .map((word) => (word.length <= 2 ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join(" ");
+}
+
+/** Readable label for a shared link, e.g. "Study materials · Semester 2 · Notes". */
+export function describeWorkspaceRoute(route: WorkspaceRoute): string {
+  const parts: string[] = [route.section];
+  if (route.semester) parts.push(`Semester ${route.semester}`);
+  const folder = route.subjectSlug ?? route.pyqCourseSlug;
+  if (folder) parts.push(humanizeSlug(folder));
+  if (route.subFolder) parts.push(route.subFolder);
+  if (route.pyqExam) parts.push(route.pyqExam);
+  return parts.join(" · ");
+}
+
+/** Parses /materials/sem-1/basic-electrical-engineering/notes and friends. */
+export function parseWorkspacePath(pathname: string): WorkspaceRoute | null {
+  const parts = (pathname || "/").split("/").filter(Boolean);
+  if (parts.length === 0) return { section: "Overview" };
+
+  const [root, semesterPart, subjectSlug, leaf] = parts;
+  const section = Object.keys(SECTION_ROUTES).find((name) => SECTION_ROUTES[name] === `/${root}`);
+  if (!section) return null;
+
+  const isMaterials = section === "Study materials";
+  const isPyqs = section === "PYQs";
+  if (!isMaterials && !isPyqs) return parts.length === 1 ? { section } : null;
+
+  const route: WorkspaceRoute = { section };
+  if (semesterPart) {
+    const match = /^sem-([1-8])$/.exec(semesterPart);
+    if (!match) return null;
+    route.semester = Number(match[1]);
+  }
+  if (subjectSlug) {
+    if (isMaterials) route.subjectSlug = subjectSlug;
+    else route.pyqCourseSlug = subjectSlug;
+  }
+  if (leaf) {
+    if (isMaterials) {
+      const subFolder = SUBFOLDER_FROM_SLUG[leaf];
+      if (!subFolder) return null;
+      route.subFolder = subFolder;
+    } else {
+      const exam = EXAM_FROM_SLUG[leaf];
+      if (!exam) return null;
+      route.pyqExam = exam;
+    }
+  }
+  return route;
+}
+
 export default function Home() {
   const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
   const SESSION_KEY = "department-hub-session";
@@ -222,6 +327,55 @@ export default function Home() {
   const [themeMode, setThemeMode] = useState<"normal" | "dark">("dark");
   const [isSessionReady, setIsSessionReady] = useState(false);
   const [section, setSection] = useState("Overview");
+  const [pendingRoute, setPendingRoute] = useState<WorkspaceRoute | null>(null);
+  const [sharedLinkLabel, setSharedLinkLabel] = useState<string | null>(null);
+
+  // Section navigation keeps the browser URL in sync, so every workspace view
+  // has its own address and the back/forward buttons behave normally.
+  const pushWorkspacePath = useCallback((path: string) => {
+    if (typeof window === "undefined" || !path) return;
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+  }, []);
+
+  const goToSection = useCallback((name: string) => {
+    setSection(name);
+    setPendingRoute(null);
+    const path = SECTION_ROUTES[name];
+    if (path) pushWorkspacePath(path);
+  }, [pushWorkspacePath]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const applyFromUrl = () => {
+      const parsed = parseWorkspacePath(window.location.pathname);
+      if (!parsed) return;
+      setSection(parsed.section);
+      setPendingRoute(parsed);
+      setSharedLinkLabel(parsed.section === "Overview" ? null : describeWorkspaceRoute(parsed));
+    };
+    applyFromUrl();
+    window.addEventListener("popstate", applyFromUrl);
+    return () => window.removeEventListener("popstate", applyFromUrl);
+  }, []);
+
+  /** Builds /materials/sem-2/electrical-machines/notes style links. */
+  const materialsPath = useCallback((sem: number, folder?: string | null, sub?: CourseSubFolder | null) => {
+    let path = `/materials/sem-${sem}`;
+    if (folder) path += `/${slugify(folder)}`;
+    if (folder && sub) path += `/${SUBFOLDER_PATHS[sub]}`;
+    return path;
+  }, []);
+
+  /** Builds /pyqs/sem-2/electrical-machines/mid-sem style links. */
+  const pyqPath = useCallback((sem: number, courseName?: string | null, exam?: "Mid-Sem" | "End-Sem" | null) => {
+    let path = `/pyqs/sem-${sem}`;
+    if (courseName) path += `/${slugify(courseName)}`;
+    if (courseName && exam) path += `/${EXAM_PATHS[exam]}`;
+    return path;
+  }, []);
+
   const [currentTime, setCurrentTime] = useState<Date | null>(null);
   const [semester, setSemester] = useState(() => readStoredState()?.semester ?? 1);
   const [semesterDraft, setSemesterDraft] = useState(1);
@@ -372,16 +526,95 @@ export default function Home() {
       (activeSubjectFolder ? m.subject === activeSubjectFolder : subject === "All subjects" || m.subject === subject) &&
       m.title.toLowerCase().includes(query.toLowerCase()),
   );
-  const visiblePyqCourses = pyqCourses.filter((course) => course.semester === pyqSemester);
+  const visiblePyqCourses = useMemo(
+    () => pyqCourses.filter((course) => course.semester === pyqSemester),
+    [pyqCourses, pyqSemester],
+  );
   const activePyqCourse = pyqCourses.find((course) => course.id === activePyqCourseId) ?? null;
   const visiblePyqFiles = activePyqCourse && activePyqExamType
     ? pyqFiles.filter((file) => file.course_id === activePyqCourse.id && (file.exam_type ?? "End-Sem") === activePyqExamType)
     : [];
 
+  // Deep links: resolve the folder named in the URL once its list has loaded,
+  // so /materials/sem-1/basic-electrical-engineering/notes opens that folder.
+  useEffect(() => {
+    if (!pendingRoute || pendingRoute.section !== "Study materials") return;
+
+    if (pendingRoute.semester && pendingRoute.semester !== semester) {
+      setSemester(pendingRoute.semester);
+      return; // re-runs with the folder list for the requested semester
+    }
+    if (!pendingRoute.subjectSlug) {
+      setActiveSubjectFolder(null);
+      setActiveCourseSubFolder(null);
+      setPendingRoute(null);
+      return;
+    }
+
+    const match = semesterSubjectFolders.find((name) => slugify(name) === pendingRoute.subjectSlug);
+    if (!match) {
+      if (semesterSubjectFolders.length === 0) return; // still loading
+      // The folder was renamed or removed: keep the section, drop the stale slug.
+      setActiveSubjectFolder(null);
+      setActiveCourseSubFolder(null);
+      setPendingRoute(null);
+      pushWorkspacePath(materialsPath(pendingRoute.semester ?? semester));
+      return;
+    }
+
+    setActiveSubjectFolder(match);
+    setActiveCourseSubFolder(pendingRoute.subFolder ?? null);
+    setPendingRoute(null);
+  }, [pendingRoute, semester, semesterSubjectFolders, materialsPath, pushWorkspacePath]);
+
+  useEffect(() => {
+    if (!pendingRoute || pendingRoute.section !== "PYQs") return;
+
+    if (pendingRoute.semester && pendingRoute.semester !== pyqSemester) {
+      setPyqSemester(pendingRoute.semester);
+      return;
+    }
+    if (!pendingRoute.pyqCourseSlug) {
+      setActivePyqCourseId(null);
+      setActivePyqExamType(null);
+      setPendingRoute(null);
+      return;
+    }
+
+    const match = visiblePyqCourses.find((course) => slugify(course.name) === pendingRoute.pyqCourseSlug);
+    if (!match) {
+      if (visiblePyqCourses.length === 0) return; // still loading
+      // The course was renamed or removed: keep the section, drop the stale slug.
+      setActivePyqCourseId(null);
+      setActivePyqExamType(null);
+      setPendingRoute(null);
+      pushWorkspacePath(pyqPath(pendingRoute.semester ?? pyqSemester));
+      return;
+    }
+
+    setActivePyqCourseId(match.id);
+    setActivePyqExamType(pendingRoute.pyqExam ?? null);
+    setPendingRoute(null);
+  }, [pendingRoute, pyqSemester, visiblePyqCourses, pyqPath, pushWorkspacePath]);
+
   const completedCount = completions.filter((c) => c.done).length;
   const pending = assignments.filter((a) => !completions.find((c) => c.assignment_id === a.id)?.done);
   const upcoming = pending.filter((a) => a.due_date >= new Date().toISOString().slice(0, 10));
   const overdue = pending.filter((a) => a.due_date < new Date().toISOString().slice(0, 10));
+
+  // Breadcrumb shows exactly which folder the current URL points at.
+  const breadcrumb = useMemo(() => {
+    const parts: string[] = [section];
+    if (section === "Study materials" && activeSubjectFolder) {
+      parts.push(activeSubjectFolder);
+      if (activeCourseSubFolder) parts.push(activeCourseSubFolder);
+    }
+    if (section === "PYQs" && activePyqCourse) {
+      parts.push(activePyqCourse.name);
+      if (activePyqExamType) parts.push(activePyqExamType);
+    }
+    return parts;
+  }, [section, activeSubjectFolder, activeCourseSubFolder, activePyqCourse, activePyqExamType]);
 
   // Announcements newer than the last time this user opened the Announcements section.
   // A null lastSeen (never opened) counts every announcement as unread.
@@ -3053,6 +3286,9 @@ export default function Home() {
     setProfile(null);
     setModal("login");
     setSection("Overview");
+    if (typeof window !== "undefined" && window.location.pathname !== "/") {
+      window.history.pushState({ section: "Overview" }, "", "/");
+    }
   }
 
   async function submitPasswordChange(e: React.FormEvent<HTMLFormElement>) {
@@ -3192,6 +3428,14 @@ export default function Home() {
                     Read our privacy policy
                   </a>
                 </div>
+                {sharedLinkLabel && (
+                  <div className="landing-deeplink" role="status">
+                    <FolderOpen size={15} />
+                    <span>
+                      This link opens <b>{sharedLinkLabel}</b>. Sign in with your college account to view it.
+                    </span>
+                  </div>
+                )}
                 <ul className="landing-trust">
                   <li>
                     <ShieldCheck size={14} /> College accounts only
@@ -3519,19 +3763,24 @@ export default function Home() {
             </b>
             <small>ELECTRICAL ENGINEERING, CLASS OF 2030</small>
           </div>
-          <button className="icon-btn mobile-close" onClick={() => setMobileNav(false)}>
+          <button className="icon-btn mobile-close" onClick={() => setMobileNav(false)} aria-label="Close navigation" title="Close navigation">
             <X size={18} />
           </button>
         </div>
 
         <div className="workspace-label">WORKSPACE</div>
-        <nav>
+        <nav aria-label="Workspace sections">
           {nav.map((n) => (
-            <button
+            <a
               key={n.name}
+              href={SECTION_ROUTES[n.name]}
               className={`nav-item ${section === n.name ? "active" : ""}`}
-              onClick={() => {
-                setSection(n.name);
+              aria-current={section === n.name ? "page" : undefined}
+              onClick={(event) => {
+                // Ctrl/Cmd/Shift/middle-click should still open a real new tab.
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                event.preventDefault();
+                goToSection(n.name);
                 setMobileNav(false);
               }}
             >
@@ -3539,7 +3788,7 @@ export default function Home() {
               {n.name}
               {n.name === "Announcements" && unreadAnnouncementCount > 0 && <i>{unreadAnnouncementCount}</i>}
               {n.name === "Assignments" && unreadAssignmentCount > 0 && <i>{unreadAssignmentCount}</i>}
-            </button>
+            </a>
           ))}
         </nav>
 
@@ -3566,10 +3815,20 @@ export default function Home() {
             )}
           </div>
 
-          <button className="nav-item" onClick={() => setSection("Help & guide")}>
+          <a
+            href={SECTION_ROUTES["Help & guide"]}
+            className={`nav-item ${section === "Help & guide" ? "active" : ""}`}
+            aria-current={section === "Help & guide" ? "page" : undefined}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+              event.preventDefault();
+              goToSection("Help & guide");
+              setMobileNav(false);
+            }}
+          >
             <CircleHelp size={18} />
-            Help & guide
-          </button>
+            Help &amp; guide
+          </a>
 
           {isAdmin && (
             <button className="nav-item" onClick={() => { setMemberError(""); setMembersLoading(hasAuthenticatedSupabase); setModal("members"); }}>
@@ -3600,11 +3859,11 @@ export default function Home() {
       <section className="main-area">
         <header className="topbar">
           <div className="top-left">
-            <button className="icon-btn menu-btn" onClick={() => setMobileNav(true)}>
+            <button className="icon-btn menu-btn" onClick={() => setMobileNav(true)} aria-label="Open navigation" title="Open navigation">
               <Menu size={20} />
             </button>
-            <div className="crumb">
-              Department <span>/</span> <b>{section}</b>
+            <div className="crumb" title={`Department / ${breadcrumb.join(" / ")}`}>
+              Department <span aria-hidden="true">/</span> <b>{breadcrumb.join(" / ")}</b>
             </div>
           </div>
 
@@ -3634,7 +3893,12 @@ export default function Home() {
             <span className="secure-pill">
               <span /> Private department space
             </span>
-            <button className="icon-btn notification-btn" onClick={() => setSection("Announcements")}>
+            <button
+              className="icon-btn notification-btn"
+              onClick={() => goToSection("Announcements")}
+              aria-label={unreadAnnouncementCount > 0 ? `Announcements, ${unreadAnnouncementCount} unread` : "Announcements"}
+              title="Announcements"
+            >
               <Bell size={18} />
               {unreadAnnouncementCount > 0 && <i />}
             </button>
@@ -3691,7 +3955,7 @@ export default function Home() {
           {notice && (
             <div className={`toast ${noticeTone === "error" ? "error" : ""}`}>
               <span>{notice}</span>
-              <button onClick={() => { setNotice(""); setNoticeTone("neutral"); }}>
+              <button onClick={() => { setNotice(""); setNoticeTone("neutral"); }} aria-label="Dismiss message" title="Dismiss message">
                 <X size={15} />
               </button>
             </div>
@@ -3732,9 +3996,13 @@ export default function Home() {
                   <span className="eyebrow">STAY IN THE LOOP</span>
                   <h2>Latest updates</h2>
                 </div>
-                <button className="subtle-link" onClick={() => setSection("Announcements")}>
+                <a className="subtle-link" href={SECTION_ROUTES["Announcements"]} onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                  event.preventDefault();
+                  goToSection("Announcements");
+                }}>
                   All announcements <ArrowUpRight size={15} />
-                </button>
+                </a>
               </div>
 
               <div className="announcement-list">
@@ -3748,9 +4016,13 @@ export default function Home() {
                   <span className="eyebrow">KEEP MOVING FORWARD</span>
                   <h2>On your plate</h2>
                 </div>
-                <button className="subtle-link" onClick={() => setSection("Assignments")}>
+                <a className="subtle-link" href={SECTION_ROUTES["Assignments"]} onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                  event.preventDefault();
+                  goToSection("Assignments");
+                }}>
                   View tracker <ArrowUpRight size={15} />
-                </button>
+                </a>
               </div>
 
               <div className="task-preview">
@@ -3786,9 +4058,11 @@ export default function Home() {
                         onClick={() => {
                           if (activeCourseSubFolder) {
                             setActiveCourseSubFolder(null);
+                            pushWorkspacePath(materialsPath(semester, activeSubjectFolder));
                           } else {
                             setActiveSubjectFolder(null);
                             setActiveCourseSubFolder(null);
+                            pushWorkspacePath(materialsPath(semester));
                           }
                         }}
                       >
@@ -3873,6 +4147,13 @@ export default function Home() {
                           <div className="search-box">
                             <Search size={17} />
                             <input
+                              aria-label={
+                                activeCourseSubFolder === "Youtube Lectures Link"
+                                  ? "Search lecture links"
+                                  : activeCourseSubFolder === "E-Books"
+                                    ? "Search e-books"
+                                    : "Search notes"
+                              }
                               placeholder={activeCourseSubFolder === "Youtube Lectures Link" ? "Search lecture links..." : activeCourseSubFolder === "E-Books" ? "Search e-books..." : "Search notes..."}
                               value={courseSubFolderSearch}
                               onChange={(e) => setCourseSubFolderSearch(e.target.value)}
@@ -3959,13 +4240,17 @@ export default function Home() {
                           <div
                             className="subject-folder-card"
                             key={subFolder}
-                            onClick={() => setActiveCourseSubFolder(subFolder)}
+                            onClick={() => {
+                              setActiveCourseSubFolder(subFolder);
+                              pushWorkspacePath(materialsPath(semester, activeSubjectFolder, subFolder));
+                            }}
                             role="button"
                             tabIndex={0}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
                                 setActiveCourseSubFolder(subFolder);
+                                pushWorkspacePath(materialsPath(semester, activeSubjectFolder, subFolder));
                               }
                             }}
                           >
@@ -3987,7 +4272,13 @@ export default function Home() {
                   <div className="filter-panel">
                     <div className="semester-tabs">
                       {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                        <button key={n} className={semester === n ? "selected" : ""} onClick={() => { setSemester(n); setSubject("All subjects"); setActiveSubjectFolder(null); setActiveCourseSubFolder(null); }}>
+                        <button key={n} className={semester === n ? "selected" : ""} onClick={() => {
+                          setSemester(n);
+                          setSubject("All subjects");
+                          setActiveSubjectFolder(null);
+                          setActiveCourseSubFolder(null);
+                          pushWorkspacePath(materialsPath(n));
+                        }}>
                           Sem {n}
                         </button>
                       ))}
@@ -3996,7 +4287,7 @@ export default function Home() {
                     <div className="filter-row">
                       <div className="search-box">
                         <Search size={18} />
-                        <input placeholder="Search notes or lectures..." value={query} onChange={(e) => setQuery(e.target.value)} />
+                        <input aria-label="Search study materials" placeholder="Search notes or lectures..." value={query} onChange={(e) => setQuery(e.target.value)} />
                       </div>
                       {canManageCourseFolders && (
                         <button className="secondary-btn" type="button" onClick={handleAddSubject}>
@@ -4020,7 +4311,11 @@ export default function Home() {
                           <div
                             className="subject-folder-card"
                             key={folderName}
-                            onClick={() => { setActiveSubjectFolder(folderName); setActiveCourseSubFolder(null); }}
+                            onClick={() => {
+                              setActiveSubjectFolder(folderName);
+                              setActiveCourseSubFolder(null);
+                              pushWorkspacePath(materialsPath(semester, folderName));
+                            }}
                             role="button"
                             tabIndex={0}
                             onKeyDown={(e) => {
@@ -4028,6 +4323,7 @@ export default function Home() {
                                 e.preventDefault();
                                 setActiveSubjectFolder(folderName);
                                 setActiveCourseSubFolder(null);
+                                pushWorkspacePath(materialsPath(semester, folderName));
                               }
                             }}
                           >
@@ -4092,7 +4388,12 @@ export default function Home() {
                     <button
                       key={n}
                       className={pyqSemester === n ? "selected" : ""}
-                      onClick={() => { setPyqSemester(n); setActivePyqCourseId(null); setActivePyqExamType(null); }}
+                      onClick={() => {
+                        setPyqSemester(n);
+                        setActivePyqCourseId(null);
+                        setActivePyqExamType(null);
+                        pushWorkspacePath(pyqPath(n));
+                      }}
                     >
                       Sem {n}
                     </button>
@@ -4111,8 +4412,13 @@ export default function Home() {
                     </div>
                     <div className="pyq-course-actions">
                       <button className="secondary-btn" type="button" onClick={() => {
-                        if (activePyqExamType) setActivePyqExamType(null);
-                        else setActivePyqCourseId(null);
+                        if (activePyqExamType) {
+                          setActivePyqExamType(null);
+                          pushWorkspacePath(pyqPath(activePyqCourse.semester, activePyqCourse.name));
+                        } else {
+                          setActivePyqCourseId(null);
+                          pushWorkspacePath(pyqPath(activePyqCourse.semester));
+                        }
                       }}>
                         {activePyqExamType ? "Back to folders" : "Back to courses"}
                       </button>
@@ -4167,13 +4473,17 @@ export default function Home() {
                           <div
                             className="subject-folder-card"
                             key={examType}
-                            onClick={() => setActivePyqExamType(examType)}
+                            onClick={() => {
+                              setActivePyqExamType(examType);
+                              pushWorkspacePath(pyqPath(activePyqCourse.semester, activePyqCourse.name, examType));
+                            }}
                             role="button"
                             tabIndex={0}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
                                 setActivePyqExamType(examType);
+                                pushWorkspacePath(pyqPath(activePyqCourse.semester, activePyqCourse.name, examType));
                               }
                             }}
                           >
@@ -4201,7 +4511,11 @@ export default function Home() {
                         <div
                           className="subject-folder-card"
                           key={course.id}
-                          onClick={() => { setActivePyqCourseId(course.id); setActivePyqExamType(null); }}
+                          onClick={() => {
+                            setActivePyqCourseId(course.id);
+                            setActivePyqExamType(null);
+                            pushWorkspacePath(pyqPath(course.semester, course.name));
+                          }}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
@@ -4209,6 +4523,7 @@ export default function Home() {
                               e.preventDefault();
                               setActivePyqCourseId(course.id);
                               setActivePyqExamType(null);
+                              pushWorkspacePath(pyqPath(course.semester, course.name));
                             }
                           }}
                         >

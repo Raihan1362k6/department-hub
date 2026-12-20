@@ -362,3 +362,72 @@
 /* Landing nav sign-in button needs the deeper purple for white label contrast. */
 .landing-signin{background:#5f4fe0}
 .landing-signin:hover{background:#5142cc}
+/* ---------- Semester anime avatar badge (flat 2D, CSS-only motion) ---------- */
+.page-heading-copy{min-width:0;flex:1 1 auto}
+.page-heading-side{display:flex;align-items:center;gap:14px;flex:0 0 auto;min-width:0}
+.page-heading.has-avatar{display:flex;justify-content:space-between;align-items:center;gap:18px}
+.page-heading.has-avatar .primary-btn{margin-top:0}
+.sem-avatar{--av-size:116px;--av-a:#f59e0b;--av-b:#b45309;display:flex;flex-direction:column;align-items:center;gap:9px;flex:0 0 auto;position:relative;user-select:none}
+.sem-avatar-stage{position:relative;width:var(--av-size);height:var(--av-size);display:grid;place-items:center}
+.sem-avatar-glow{position:absolute;inset:-8px;border-radius:50%;background:radial-gradient(circle,var(--av-a) 0%,rgba(255,255,255,0) 68%);opacity:.55;filter:blur(9px);pointer-events:none;animation:av-pulse 3.4s ease-in-out infinite}
+.sem-avatar-ring{position:absolute;inset:-7px;border-radius:50%;background:conic-gradient(from 0deg,var(--av-a) 0deg,var(--av-b) 110deg,rgba(255,255,255,0) 190deg,var(--av-a) 290deg,var(--av-a) 360deg);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px));mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px));animation:av-spin 6s linear infinite;pointer-events:none}
+.sem-avatar-dash{position:absolute;inset:-1px;border-radius:50%;border:2px dashed var(--av-a);opacity:.5;pointer-events:none;animation:av-spin-rev 18s linear infinite}
+.sem-avatar-orbit{position:absolute;inset:-13px;border-radius:50%;pointer-events:none;animation:av-spin 5.5s linear infinite}
+.sem-avatar-orbit i{position:absolute;top:-2px;left:50%;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--av-a);box-shadow:0 0 10px var(--av-a)}
+.sem-avatar-orbit i+i{top:auto;bottom:-2px;width:6px;height:6px;margin-left:-3px;background:var(--av-b);box-shadow:0 0 8px var(--av-b)}
+.sem-avatar-orbit-two{inset:-19px;animation:av-spin-rev 9s linear infinite}
+.sem-avatar-orbit-two i{top:50%;left:-1px;width:7px;height:7px;margin:-3.5px 0 0;border-radius:1px;transform:rotate(45deg);background:var(--av-b);box-shadow:none}
+.sem-avatar-orbit-two i+i{top:50%;bottom:auto;left:auto;right:-1px;width:5px;height:5px;margin:-2.5px 0 0;background:var(--av-a)}
+.sem-avatar-frame{position:relative;width:86%;height:86%;border-radius:50%;overflow:hidden;border:3px solid #fff;background:#fff;box-shadow:0 10px 22px rgba(23,32,51,.18),0 0 0 1px rgba(23,32,51,.06);z-index:2;animation:av-pop .55s cubic-bezier(.2,1.35,.4,1) both,av-bob 4.4s ease-in-out .55s infinite}
+.sem-avatar-frame img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .35s ease}
+.sem-avatar-shine{position:absolute;inset:0;background:linear-gradient(115deg,rgba(255,255,255,0) 34%,rgba(255,255,255,.6) 50%,rgba(255,255,255,0) 66%);transform:translateX(-130%);animation:av-shine 4.6s ease-in-out infinite;pointer-events:none}
+.sem-avatar-spark{position:absolute;color:var(--av-a);font-size:14px;line-height:1;pointer-events:none;text-shadow:0 0 8px rgba(255,255,255,.7);animation:av-twinkle 2.4s ease-in-out infinite}
+.sem-avatar-spark-a{top:-4px;left:-8px}
+.sem-avatar-spark-b{right:-10px;top:28%;color:var(--av-b);font-size:11px;animation-delay:.8s}
+.sem-avatar-spark-c{bottom:2px;left:-4px;font-size:10px;animation-delay:1.5s}
+.sem-avatar:hover .sem-avatar-frame img{transform:scale(1.09) rotate(2deg)}
+.sem-avatar:hover .sem-avatar-glow{opacity:.85}
+.sem-avatar:hover .sem-avatar-ring{animation-duration:1.8s}
+.sem-avatar-label{display:inline-flex;align-items:center;gap:6px;padding:5px 11px 5px 6px;border-radius:999px;background:#fff;border:1px solid var(--line);box-shadow:0 6px 16px rgba(23,32,51,.08);white-space:nowrap;line-height:1}
+.sem-avatar-sem{display:inline-block;padding:4px 8px;border-radius:999px;background:linear-gradient(135deg,var(--av-a),var(--av-b));color:#fff;font-size:9px;font-weight:800;letter-spacing:.05em}
+.sem-avatar-label b{font-size:11px;font-weight:800;color:var(--ink);letter-spacing:-.01em}
+.theme-dark .sem-avatar-label{background:#101c2d;border-color:var(--line);box-shadow:0 8px 20px rgba(0,0,0,.4)}
+.theme-dark .sem-avatar-frame{border-color:#0f1a2b;box-shadow:0 0 0 2px rgba(255,255,255,.08),0 12px 26px rgba(0,0,0,.45)}
+.theme-dark .sem-avatar-glow{opacity:.7}
+.theme-dark .sem-avatar-spark{text-shadow:0 0 8px rgba(0,0,0,.6)}
+@keyframes av-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes av-spin-rev{from{transform:rotate(360deg)}to{transform:rotate(0deg)}}
+@keyframes av-pulse{0%,100%{transform:scale(.94);opacity:.45}50%{transform:scale(1.08);opacity:.78}}
+@keyframes av-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+@keyframes av-pop{0%{transform:scale(.55) rotate(-12deg);opacity:0}70%{transform:scale(1.06) rotate(2deg);opacity:1}100%{transform:scale(1) rotate(0deg);opacity:1}}
+@keyframes av-shine{0%{transform:translateX(-130%)}55%,100%{transform:translateX(130%)}}
+@keyframes av-twinkle{0%,100%{transform:scale(.6) rotate(0deg);opacity:.35}50%{transform:scale(1.15) rotate(25deg);opacity:1}}
+@media(max-width:760px){
+  .sem-avatar{--av-size:94px;gap:7px}
+  .page-heading.has-avatar{gap:12px}
+  .page-heading-side{gap:10px}
+  .sem-avatar-label{padding:4px 9px 4px 5px;gap:5px}
+  .sem-avatar-spark{font-size:12px}
+}
+@media(max-width:480px){
+  .sem-avatar{--av-size:74px;gap:6px}
+  .page-heading.has-avatar{gap:10px;align-items:flex-start}
+  .page-heading.has-avatar h1{font-size:27px;letter-spacing:-1.2px}
+  .page-heading.has-avatar p{font-size:12px}
+  .page-heading-side{gap:8px}
+  .page-heading.has-avatar .primary-btn{padding:9px 10px}
+  .sem-avatar-sem{font-size:8px;padding:3px 6px}
+  .sem-avatar-label b{font-size:10px}
+  .sem-avatar-label{padding:4px 8px 4px 4px;gap:4px}
+  .sem-avatar-ring{inset:-5px}
+  .sem-avatar-dash{display:none}
+  .sem-avatar-orbit{inset:-9px}
+  .sem-avatar-orbit-two{inset:-13px}
+  .sem-avatar-spark-a{left:-4px;top:-2px}
+  .sem-avatar-spark-b{right:-4px}
+  .sem-avatar-spark-c{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  .sem-avatar *{animation:none!important}
+  .sem-avatar-frame img{transition:none}
+}

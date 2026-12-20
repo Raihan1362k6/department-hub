@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ElectricalBackground from "./ElectricalBackground";
+import SemesterAvatar from "./SemesterAvatar";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -1232,6 +1233,11 @@ export default function Home() {
 
         const parsed = Number(data?.value);
         if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 8) {
+          // A shared link such as /materials/sem-4 names its semester explicitly;
+          // never let the department default overwrite it (nor a semester the
+          // user already picked, which is reflected in the URL).
+          const route = parseWorkspacePath(window.location.pathname);
+          if (route?.section === "Study materials" && route.semester) return;
           setSemester(parsed);
         }
       } catch {
@@ -4018,12 +4024,13 @@ export default function Home() {
 
           {section === "Study materials" && (
             <>
-              <div className="page-heading">
-                <div>
+              <div className="page-heading has-avatar">
+                <div className="page-heading-copy">
                   <span className="eyebrow">YOUR LEARNING LIBRARY</span>
                   <h1>Study materials</h1>
                   <p>Course resources by semester, with class links and notes managed by admins and monitors.</p>
                 </div>
+                <SemesterAvatar semester={semester} />
               </div>
               {syllabusError && <div className="modal-notice error" role="alert">{syllabusError}</div>}
 
@@ -4350,17 +4357,20 @@ export default function Home() {
 
           {section === "PYQs" && (
             <>
-              <div className="page-heading">
-                <div>
+              <div className="page-heading has-avatar">
+                <div className="page-heading-copy">
                   <span className="eyebrow">PAST EXAM PAPERS</span>
                   <h1>PYQs</h1>
                   <p>Browse previous year questions by semester and course.</p>
                 </div>
-                {canManageMaterials && (
-                  <button className="primary-btn" type="button" onClick={openAddPyqCourse} disabled={pyqsLoading || pyqBusy}>
-                    <Plus size={17} /> Add course
-                  </button>
-                )}
+                <div className="page-heading-side">
+                  {canManageMaterials && (
+                    <button className="primary-btn" type="button" onClick={openAddPyqCourse} disabled={pyqsLoading || pyqBusy}>
+                      <Plus size={17} /> Add course
+                    </button>
+                  )}
+                  <SemesterAvatar semester={pyqSemester} />
+                </div>
               </div>
 
               {pyqError && <div className="modal-notice error" role="alert">{pyqError}</div>}
